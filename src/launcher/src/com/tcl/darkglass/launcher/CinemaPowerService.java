@@ -1,13 +1,16 @@
 package com.tcl.darkglass.launcher;
 
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.GestureDescription;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.Path;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioManager;
@@ -258,7 +261,24 @@ public class CinemaPowerService extends AccessibilityService {
             }, 350);
             handler.postDelayed(new Runnable() {
                 @Override public void run() {
-                    if (pendingAutoReboot) tryClickRebootNode();
+                    if (pendingAutoReboot) {
+                        tryClickRebootNode();
+                    }
+                    // Ultimate fallback when system GlobalActionsDialog hides from getWindows():
+                    // tap exact center of the 3rd row ("Перезапуск") at (50% W, 63% H)
+                    if (pendingAutoReboot) {
+                        pendingAutoReboot = false;
+                        try {
+                            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+                            float cx = dm.widthPixels * 0.50f;
+                            float cy = dm.heightPixels * 0.63f;
+                            Path p = new Path();
+                            p.moveTo(cx, cy);
+                            GestureDescription.Builder gb = new GestureDescription.Builder();
+                            gb.addStroke(new GestureDescription.StrokeDescription(p, 0, 70));
+                            dispatchGesture(gb.build(), null, null);
+                        } catch (Exception ignored) {}
+                    }
                 }
             }, 750);
         } else {
@@ -303,7 +323,22 @@ public class CinemaPowerService extends AccessibilityService {
             }
             node = node.getParent();
         }
-        return target.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            return true;
+        }
+        // Fallback: dispatch a direct tap gesture at the exact center of the "Перезапуск" button
+        try {
+            Rect r = new Rect();
+            target.getBoundsInScreen(r);
+            if (r.width() > 0 && r.height() > 0) {
+                Path p = new Path();
+                p.moveTo(r.exactCenterX(), r.exactCenterY());
+                GestureDescription.Builder gb = new GestureDescription.Builder();
+                gb.addStroke(new GestureDescription.StrokeDescription(p, 0, 60));
+                return dispatchGesture(gb.build(), null, null);
+            }
+        } catch (Exception ignored) {}
+        return false;
     }
 
     private AccessibilityNodeInfo findRebootNode(AccessibilityNodeInfo node) {
@@ -324,6 +359,9 @@ public class CinemaPowerService extends AccessibilityService {
     private boolean matchesRebootText(CharSequence cs) {
         if (cs == null) return false;
         String s = cs.toString().toLowerCase(java.util.Locale.ROOT).trim();
-        return s.contains("перезагруз") || s.equals("restart") || s.equals("reboot") || s.contains("restart");
+        return s.contains("перезапуск")
+                || s.contains("перезагруз")
+                || s.contains("restart")
+                || s.contains("reboot");
     }
 }
