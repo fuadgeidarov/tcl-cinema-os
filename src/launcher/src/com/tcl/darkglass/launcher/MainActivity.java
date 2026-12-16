@@ -811,8 +811,19 @@ public class MainActivity extends Activity {
         dockRow.addView(makeDockButton("⚙ Настройки", "Фон, автоочистка ОЗУ, тест скорости, заставка и настройки ТВ", normalTxt, new View.OnClickListener() {
             @Override public void onClick(View v) { showSettingsOverlay(); }
         }));
-        dockRow.addView(makeDockButton("↻ Перезагрузка", "Перезагрузить телевизор", amberTxt, new View.OnClickListener() {
-            @Override public void onClick(View v) { showPowerConfirm(true); }
+        dockRow.addView(makeDockButton("↻ Перезагрузка", "Открыть системное меню перезагрузки", amberTxt, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                CinemaPowerService svc = CinemaPowerService.getInstance();
+                if (svc != null) {
+                    svc.openPowerDialog();
+                } else {
+                    Toast.makeText(MainActivity.this,
+                            "Служба питания не активна — открываю Настройки ТВ", Toast.LENGTH_SHORT).show();
+                    try {
+                        startActivity(new Intent(Settings.ACTION_SETTINGS));
+                    } catch (Exception ignored) {}
+                }
+            }
         }));
         dockRow.addView(makeIconDockButton(R.drawable.ic_power_btn, "Выключить", "Выключить ТВ",
                 "Выключить экран / перевести ТВ в сон", redTxt, new View.OnClickListener() {
@@ -1564,7 +1575,7 @@ public class MainActivity extends Activity {
                         closeOverlay();
                         CinemaPowerService svc = CinemaPowerService.getInstance();
                         if (svc != null) {
-                            boolean ok = isReboot ? svc.rebootDirectly() : svc.sleepScreen();
+                            boolean ok = isReboot ? svc.openPowerDialog() : svc.sleepScreen();
                             if (!ok) svc.openPowerDialog();
                         } else {
                             Toast.makeText(MainActivity.this,

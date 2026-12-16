@@ -1,16 +1,12 @@
 package com.tcl.darkglass.launcher;
 
 import android.accessibilityservice.AccessibilityService;
-import android.accessibilityservice.GestureDescription;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.content.SharedPreferences;
 import android.graphics.Color;
-import android.graphics.Path;
 import android.graphics.PixelFormat;
-import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioManager;
@@ -23,13 +19,9 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
-import android.view.accessibility.AccessibilityNodeInfo;
-import android.view.accessibility.AccessibilityWindowInfo;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-
-import java.util.List;
 
 public class CinemaPowerService extends AccessibilityService {
 
@@ -46,8 +38,6 @@ public class CinemaPowerService extends AccessibilityService {
     private View volFill;
     private boolean overlayAdded = false;
     private boolean receiverRegistered = false;
-    private volatile boolean pendingAutoReboot = false;
-    private long autoRebootRequestedAt = 0L;
 
     private final BroadcastReceiver volReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
@@ -99,13 +89,6 @@ public class CinemaPowerService extends AccessibilityService {
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        if (pendingAutoReboot) {
-            if (System.currentTimeMillis() - autoRebootRequestedAt > 4000L) {
-                pendingAutoReboot = false;
-                return;
-            }
-            tryClickRebootNode();
-        }
     }
 
     @Override
@@ -189,7 +172,6 @@ public class CinemaPowerService extends AccessibilityService {
         boolean muted = (cur == 0) || am.isStreamMute(AudioManager.STREAM_MUSIC);
         int pct = muted ? 0 : (int) Math.round((cur * 100.0) / max);
 
-        // Opaque dark glass card completely covers the old right-edge TCL volume bar!
         volOverlay.setBackground(makeGlass(
                 nightMode ? Color.parseColor("#FA060609") : Color.parseColor("#FA0D1220"),
                 nightMode ? Color.parseColor("#66D4A373") : Color.parseColor("#5538BDF8"), 18, 1));
@@ -247,127 +229,5 @@ public class CinemaPowerService extends AccessibilityService {
 
     public boolean openPowerDialog() {
         return performGlobalAction(GLOBAL_ACTION_POWER_DIALOG);
-    }
-
-    public boolean rebootDirectly() {
-        pendingAutoReboot = true;
-        autoRebootRequestedAt = System.currentTimeMillis();
-        boolean opened = performGlobalAction(GLOBAL_ACTION_POWER_DIALOG);
-        if (opened) {
-            // Try accessibility node click across the delayed GlobalActionsDialog appearance window
-            long[] nodeDelays = new long[] { 600L, 1200L, 1800L, 2400L };
-            for (long d : nodeDelays) {
-                handler.postDelayed(new Runnable() {
-                    @Override public void run() {
-                        if (pendingAutoReboot) tryClickRebootNode();
-                    }
-                }, d);
-            }
-            // Gesture fallback AFTER the dialog has finished appearing on 2 GB RAM TV (~1.6s and ~2.5s)
-            long[] tapDelays = new long[] { 1650L, 2550L };
-            for (int i = 0; i < tapDelays.length; i++) {
-                final boolean isLast = (i == tapDelays.length - 1);
-                handler.postDelayed(new Runnable() {
-                    @Override public void run() {
-                        if (!pendingAutoReboot) return;
-                        if (tryClickRebootNode()) return;
-                        try {
-                            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-                            float cx = dm.widthPixels * 0.50f;
-                            float cy = dm.heightPixels * 0.63f;
-                            Path p = new Path();
-                            p.moveTo(cx, cy);
-                            GestureDescription.Builder gb = new GestureDescription.Builder();
-                            gb.addStroke(new GestureDescription.StrokeDescription(p, 0, 80));
-                            dispatchGesture(gb.build(), null, null);
-                        } catch (Exception ignored) {}
-                        if (isLast) pendingAutoReboot = false;
-                    }
-                }, tapDelays[i]);
-            }
-        } else {
-            pendingAutoReboot = false;
-        }
-        return opened;
-    }
-
-    private boolean tryClickRebootNode() {
-        try {
-            // Search ALL interactive windows (system GlobalActions Power Dialog is a separate system window!)
-            List<AccessibilityWindowInfo> windows = getWindows();
-            if (windows != null) {
-                for (AccessibilityWindowInfo w : windows) {
-                    AccessibilityNodeInfo root = w.getRoot();
-                    if (root == null) continue;
-                    AccessibilityNodeInfo target = findRebootNode(root);
-                    if (target != null && clickNodeOrParent(target)) {
-                        pendingAutoReboot = false;
-                        return true;
-                    }
-                }
-            }
-            // Fallback: check active window root
-            AccessibilityNodeInfo active = getRootInActiveWindow();
-            if (active != null) {
-                AccessibilityNodeInfo target = findRebootNode(active);
-                if (target != null && clickNodeOrParent(target)) {
-                    pendingAutoReboot = false;
-                    return true;
-                }
-            }
-        } catch (Exception ignored) {}
-        return false;
-    }
-
-    private boolean clickNodeOrParent(AccessibilityNodeInfo target) {
-        AccessibilityNodeInfo node = target;
-        while (node != null) {
-            if (node.isClickable()) {
-                if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                    return true;
-                }
-            }
-            node = node.getParent();
-        }
-        if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-            return true;
-        }
-        // Fallback: dispatch a direct tap gesture at the exact center of the "Перезапуск" button
-        try {
-            Rect r = new Rect();
-            target.getBoundsInScreen(r);
-            if (r.width() > 0 && r.height() > 0) {
-                Path p = new Path();
-                p.moveTo(r.exactCenterX(), r.exactCenterY());
-                GestureDescription.Builder gb = new GestureDescription.Builder();
-                gb.addStroke(new GestureDescription.StrokeDescription(p, 0, 60));
-                return dispatchGesture(gb.build(), null, null);
-            }
-        } catch (Exception ignored) {}
-        return false;
-    }
-
-    private AccessibilityNodeInfo findRebootNode(AccessibilityNodeInfo node) {
-        if (node == null) return null;
-        CharSequence t = node.getText();
-        CharSequence d = node.getContentDescription();
-        if (matchesRebootText(t) || matchesRebootText(d)) {
-            return node;
-        }
-        int count = node.getChildCount();
-        for (int i = 0; i < count; i++) {
-            AccessibilityNodeInfo found = findRebootNode(node.getChild(i));
-            if (found != null) return found;
-        }
-        return null;
-    }
-
-    private boolean matchesRebootText(CharSequence cs) {
-        if (cs == null) return false;
-        String s = cs.toString().toLowerCase(java.util.Locale.ROOT).trim();
-        return s.contains("перезапуск")
-                || s.contains("перезагруз")
-                || s.contains("restart")
-                || s.contains("reboot");
     }
 }
