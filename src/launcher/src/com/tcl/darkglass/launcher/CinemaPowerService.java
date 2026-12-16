@@ -254,20 +254,23 @@ public class CinemaPowerService extends AccessibilityService {
         autoRebootRequestedAt = System.currentTimeMillis();
         boolean opened = performGlobalAction(GLOBAL_ACTION_POWER_DIALOG);
         if (opened) {
-            handler.postDelayed(new Runnable() {
-                @Override public void run() {
-                    if (pendingAutoReboot) tryClickRebootNode();
-                }
-            }, 350);
-            handler.postDelayed(new Runnable() {
-                @Override public void run() {
-                    if (pendingAutoReboot) {
-                        tryClickRebootNode();
+            // Try accessibility node click across the delayed GlobalActionsDialog appearance window
+            long[] nodeDelays = new long[] { 600L, 1200L, 1800L, 2400L };
+            for (long d : nodeDelays) {
+                handler.postDelayed(new Runnable() {
+                    @Override public void run() {
+                        if (pendingAutoReboot) tryClickRebootNode();
                     }
-                    // Ultimate fallback when system GlobalActionsDialog hides from getWindows():
-                    // tap exact center of the 3rd row ("Перезапуск") at (50% W, 63% H)
-                    if (pendingAutoReboot) {
-                        pendingAutoReboot = false;
+                }, d);
+            }
+            // Gesture fallback AFTER the dialog has finished appearing on 2 GB RAM TV (~1.6s and ~2.5s)
+            long[] tapDelays = new long[] { 1650L, 2550L };
+            for (int i = 0; i < tapDelays.length; i++) {
+                final boolean isLast = (i == tapDelays.length - 1);
+                handler.postDelayed(new Runnable() {
+                    @Override public void run() {
+                        if (!pendingAutoReboot) return;
+                        if (tryClickRebootNode()) return;
                         try {
                             android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
                             float cx = dm.widthPixels * 0.50f;
@@ -275,19 +278,20 @@ public class CinemaPowerService extends AccessibilityService {
                             Path p = new Path();
                             p.moveTo(cx, cy);
                             GestureDescription.Builder gb = new GestureDescription.Builder();
-                            gb.addStroke(new GestureDescription.StrokeDescription(p, 0, 70));
+                            gb.addStroke(new GestureDescription.StrokeDescription(p, 0, 80));
                             dispatchGesture(gb.build(), null, null);
                         } catch (Exception ignored) {}
+                        if (isLast) pendingAutoReboot = false;
                     }
-                }
-            }, 750);
+                }, tapDelays[i]);
+            }
         } else {
             pendingAutoReboot = false;
         }
         return opened;
     }
 
-    private void tryClickRebootNode() {
+    private boolean tryClickRebootNode() {
         try {
             // Search ALL interactive windows (system GlobalActions Power Dialog is a separate system window!)
             List<AccessibilityWindowInfo> windows = getWindows();
@@ -298,7 +302,7 @@ public class CinemaPowerService extends AccessibilityService {
                     AccessibilityNodeInfo target = findRebootNode(root);
                     if (target != null && clickNodeOrParent(target)) {
                         pendingAutoReboot = false;
-                        return;
+                        return true;
                     }
                 }
             }
@@ -308,9 +312,11 @@ public class CinemaPowerService extends AccessibilityService {
                 AccessibilityNodeInfo target = findRebootNode(active);
                 if (target != null && clickNodeOrParent(target)) {
                     pendingAutoReboot = false;
+                    return true;
                 }
             }
         } catch (Exception ignored) {}
+        return false;
     }
 
     private boolean clickNodeOrParent(AccessibilityNodeInfo target) {
